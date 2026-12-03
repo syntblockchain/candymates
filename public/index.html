@@ -175,7 +175,7 @@
     .error { color: #c8143c; min-height: 20px; margin-top: 10px; }
     .hint { color: var(--ink-soft); margin-top: 10px; text-align: center; }
 
-    #game-view { display: none; flex-direction: column; align-items: center; position: relative; }
+    #game-view { display: none; flex-direction: column; align-items: center; position: relative; width: 100%; max-width: 1032px; }
     #game-view > .hint { font-size: 11px; }
     /* All four scores sit above the board: P1 and P2 on the left, P3 and P4 on the right,
        with the countdown centred between them at the same size as the scores. */
@@ -300,12 +300,51 @@
     #tools { width: 100%; max-width: 560px; margin: 0 auto 12px; text-align: center; }
     #tools details { background: #fff9; border-radius: 16px; padding: 8px; margin-top: 6px; }
     #qr img { margin: 8px auto; max-width: 180px; height: auto; image-rendering: pixelated; }
-    #media-videos { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-    #media-videos video { width: 140px; max-width: 42vw; border-radius: 12px; background: #222; }
     #media-error { color: #9d174d; }
     #room-options label { display: inline-block; margin: 4px 8px; }
     #chat-messages { max-height: 150px; overflow-y: auto; text-align: left; overflow-wrap: anywhere; }
     #chat-form input { max-width: 65%; }
+    #tools-menu > summary, #tools details summary { cursor: pointer; font-weight: 500; }
+    #tools-menu { text-align: center; }
+    #tools button, #camera-section button, #camera-dialog button { font: inherit; color: var(--pink-deep); background: #fff; border: 1px solid #e48ab8; border-radius: 12px; padding: 7px 12px; cursor: pointer; }
+    #camera-section { width: min(100%, 1032px); margin: 14px auto; }
+    #camera-section[hidden] { display: none; }
+    .camera-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .camera-heading h2 { font-size: 16px; margin: 0; }
+    .camera-note { color: var(--ink-soft); font-size: 12px; margin: 4px 0 8px; }
+    .camera-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .camera-tile { position: relative; overflow: hidden; aspect-ratio: 16 / 9; background: #371d35; border: 2px solid #fff; border-radius: 16px; color: #fff; }
+    .camera-tile video { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .camera-tile:not([data-has-video="true"]) video { opacity: 0; }
+    .camera-placeholder { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 8px; color: #f5daec; font-size: 12px; pointer-events: none; }
+    .camera-tile[data-has-video="true"] .camera-placeholder { display: none; }
+    .camera-label { position: absolute; left: 8px; bottom: 8px; background: #371d35d9; border-radius: 8px; padding: 1px 7px; font-size: 12px; }
+    #camera-dialog { position: fixed; inset: auto 12px 12px auto; z-index: 20; width: min(520px, 85vw); max-width: 94vw; max-height: 65dvh; margin: 0; overflow: auto; border: 3px solid #fff; border-radius: 24px; padding: 18px; color: var(--ink); background: #fff0f7; }
+    #camera-popup-content { margin-top: 12px; }
+    @media (max-width: 720px) {
+      html { zoom: 1; }
+      body { padding: 14px 10px 20px; }
+      header { margin-bottom: 10px; }
+      #game-view { width: 100%; }
+      .hud { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 4px; }
+      .hud-group { flex-wrap: wrap; gap: 4px; }
+      .hud-centre { gap: 6px; }
+      .score-tag { margin: 0 3px; padding: 2px 6px; gap: 4px; }
+      .score-tag::before, .score-tag::after, #timer::before, #timer::after { display: none; }
+      .score-tag .tag-name { font-size: 10px; }
+      .score-tag .tag-score { font-size: 12px; }
+      #timer { padding: 3px 8px; }
+      .sound-toggles { gap: 3px; margin-left: 0; }
+      .sound-toggle { width: 32px; height: 32px; }
+      #game-view > .hint { width: 100%; padding: 0 4px; }
+      #game-over { width: min(360px, 95%); }
+      .card { padding: 16px; }
+    }
+    @media (max-width: 420px) {
+      .camera-heading { align-items: flex-start; }
+      #camera-dialog { width: min(360px, 92vw); max-width: 92vw; max-height: 55dvh; inset: auto 8px 8px auto; padding: 12px; }
+      .camera-placeholder { font-size: 10px; }
+    }
     #highlight-btn[aria-pressed="true"] { outline: 3px solid #d81b72; }
   </style>
 </head>
@@ -318,7 +357,8 @@
   <section id="tools" aria-label="Language and sharing">
     <label for="language">Language / Ngôn ngữ:</label>
     <select id="language"><option value="vi">Tiếng Việt</option><option value="en">English</option></select>
-    <details open><summary data-en="Share / QR code" data-vi="Chia sẻ / Mã QR">Share / QR code</summary>
+    <details id="tools-menu"><summary data-en="Room controls" data-vi="Điều khiển phòng">Room controls</summary>
+    <details><summary data-en="Share / QR code" data-vi="Chia sẻ / Mã QR">Share / QR code</summary>
       <div id="qr"></div><a id="qr-link" href=""></a>
       <p data-en="Scan to open this room on a phone. Before creating a room, this opens the home page." data-vi="Quét để mở phòng trên điện thoại. Trước khi tạo phòng, mã mở trang chủ.">Scan to open this room on a phone. Before creating a room, this opens the home page.</p>
     </details>
@@ -338,7 +378,8 @@
       <button type="button" id="media-start" data-en="Enable allowed camera / microphone" data-vi="Bật camera / micrô được phép">Enable allowed camera / microphone</button>
       <button type="button" id="media-stop" data-en="Turn off" data-vi="Tắt">Turn off</button>
       <p data-en="Optional: only shared after you enable it. Other players can hear you." data-vi="Tùy chọn: chỉ chia sẻ khi bạn bật. Người chơi khác có thể nghe bạn.">Optional: only shared after you enable it. Other players can hear you.</p>
-      <p id="media-error" role="alert"></p><div id="media-videos"></div>
+      <p id="media-error" role="alert"></p>
+    </details>
     </details>
   </section>
   <div id="lobby-card" class="card">
@@ -414,6 +455,25 @@
     </div>
   </div>
 
+  <section id="camera-section" hidden aria-label="Player cameras">
+    <div class="camera-heading">
+      <h2 data-en="Player cameras" data-vi="Camera người chơi">Player cameras</h2>
+      <button type="button" id="camera-popup-open" aria-haspopup="dialog" data-en="Open camera popup" data-vi="Mở cửa sổ camera">Open camera popup</button>
+    </div>
+    <p class="camera-note" data-en="Cameras are off until each player enables them. Tap a video if audio does not play." data-vi="Camera chỉ bật khi từng người chơi cho phép. Chạm vào video nếu không nghe thấy tiếng.">Cameras are off until each player enables them. Tap a video if audio does not play.</p>
+    <div id="camera-dock"><div id="camera-grid" class="camera-grid">
+      <div class="camera-tile" data-slot="1"><video autoplay playsinline></video><span class="camera-placeholder" data-en="Camera off / not connected" data-vi="Camera tắt / chưa kết nối">Camera off / not connected</span><span class="camera-label">P1</span></div>
+      <div class="camera-tile" data-slot="2"><video autoplay playsinline></video><span class="camera-placeholder" data-en="Camera off / not connected" data-vi="Camera tắt / chưa kết nối">Camera off / not connected</span><span class="camera-label">P2</span></div>
+      <div class="camera-tile" data-slot="3"><video autoplay playsinline></video><span class="camera-placeholder" data-en="Camera off / not connected" data-vi="Camera tắt / chưa kết nối">Camera off / not connected</span><span class="camera-label">P3</span></div>
+      <div class="camera-tile" data-slot="4"><video autoplay playsinline></video><span class="camera-placeholder" data-en="Camera off / not connected" data-vi="Camera tắt / chưa kết nối">Camera off / not connected</span><span class="camera-label">P4</span></div>
+    </div></div>
+  </section>
+  <dialog id="camera-dialog" aria-labelledby="camera-dialog-title">
+    <div class="camera-heading"><h2 id="camera-dialog-title" data-en="Player cameras" data-vi="Camera người chơi">Player cameras</h2>
+      <button type="button" id="camera-popup-close" data-en="Return below game" data-vi="Đưa về dưới bàn chơi">Return below game</button></div>
+    <div id="camera-popup-content"></div>
+  </dialog>
+
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="vendor/qrcode.js?v=__BUILD__"></script>
   <script src="config.js?v=__BUILD__"></script>
@@ -421,6 +481,7 @@
   <script src="engine.js?v=__BUILD__"></script>
   <script src="net.js?v=__BUILD__"></script>
   <script src="i18n.js?v=__BUILD__"></script>
+  <script src="camera-layout.js?v=__BUILD__"></script>
   <script src="client.js?v=__BUILD__"></script>
 </body>
 </html>
