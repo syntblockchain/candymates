@@ -303,6 +303,10 @@
     #media-videos { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
     #media-videos video { width: 140px; max-width: 42vw; border-radius: 12px; background: #222; }
     #media-error { color: #9d174d; }
+    #room-options label { display: inline-block; margin: 4px 8px; }
+    #chat-messages { max-height: 150px; overflow-y: auto; text-align: left; overflow-wrap: anywhere; }
+    #chat-form input { max-width: 65%; }
+    #highlight-btn[aria-pressed="true"] { outline: 3px solid #d81b72; }
   </style>
 </head>
 <body>
@@ -318,8 +322,20 @@
       <div id="qr"></div><a id="qr-link" href=""></a>
       <p data-en="Scan to open this room on a phone. Before creating a room, this opens the home page." data-vi="Quét để mở phòng trên điện thoại. Trước khi tạo phòng, mã mở trang chủ.">Scan to open this room on a phone. Before creating a room, this opens the home page.</p>
     </details>
+    <details id="room-options" hidden><summary data-en="Host: room options" data-vi="Chủ phòng: tùy chọn phòng">Host: room options</summary>
+      <label><input type="checkbox" data-option="camera"> <span data-en="Camera" data-vi="Camera">Camera</span></label>
+      <label><input type="checkbox" data-option="voice"> <span data-en="Voice" data-vi="Thoại">Voice</span></label>
+      <label><input type="checkbox" data-option="chat"> <span data-en="Chat" data-vi="Trò chuyện">Chat</span></label>
+      <label><input type="checkbox" data-option="highlight"> <span data-en="Highlight" data-vi="Đánh dấu">Highlight</span></label>
+    </details>
+    <details id="chat-panel" hidden><summary data-en="Room chat" data-vi="Trò chuyện trong phòng">Room chat</summary>
+      <div id="chat-messages" role="log" aria-live="polite"></div>
+      <form id="chat-form"><input id="chat-input" type="text" maxlength="300" aria-label="Chat message" autocomplete="off"><button type="submit" data-en="Send" data-vi="Gửi">Send</button></form>
+    </details>
+    <button type="button" id="highlight-btn" hidden aria-pressed="false" data-en="Highlight a candy" data-vi="Đánh dấu một viên kẹo">Highlight a candy</button>
     <details><summary data-en="Camera and microphone" data-vi="Camera và micrô">Camera and microphone</summary>
-      <button type="button" id="media-start" data-en="Enable camera and microphone" data-vi="Bật camera và micrô">Enable camera and microphone</button>
+      <label><input type="checkbox" id="segment-background"> <span data-en="Replace camera background (MediaPipe)" data-vi="Thay nền camera (MediaPipe)">Replace camera background (MediaPipe)</span></label><br>
+      <button type="button" id="media-start" data-en="Enable allowed camera / microphone" data-vi="Bật camera / micrô được phép">Enable allowed camera / microphone</button>
       <button type="button" id="media-stop" data-en="Turn off" data-vi="Tắt">Turn off</button>
       <p data-en="Optional: only shared after you enable it. Other players can hear you." data-vi="Tùy chọn: chỉ chia sẻ khi bạn bật. Người chơi khác có thể nghe bạn.">Optional: only shared after you enable it. Other players can hear you.</p>
       <p id="media-error" role="alert"></p><div id="media-videos"></div>

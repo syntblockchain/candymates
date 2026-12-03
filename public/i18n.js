@@ -16,6 +16,17 @@
     'Room is full (max 4 players)!': 'Phòng đã đầy (tối đa 4 người)!',
     'Room not found!': 'Không tìm thấy phòng!', 'Disconnected.': 'Đã ngắt kết nối.',
     'Invite link': 'Liên kết mời', 'Back to the lobby': 'Về phòng chờ', 'Music': 'Nhạc', 'Sound effects': 'Hiệu ứng âm thanh',
+    'Background replacement unavailable. Try again without it.': 'Không thể thay nền. Hãy thử lại khi tắt tùy chọn này.',
+    'Already in this room.': 'Bạn đã ở trong phòng này.',
+    'That room is busy. Try again in a moment.': 'Phòng đang bận. Vui lòng thử lại sau.',
+    'Unexpected reply from host.': 'Phản hồi từ chủ phòng không hợp lệ.',
+    'The room has closed.': 'Phòng đã đóng.',
+    "Couldn't reach the PeerJS matchmaking server. A work network, VPN or ad blocker may be blocking it.": 'Không thể kết nối máy chủ PeerJS. Mạng, VPN hoặc trình chặn quảng cáo có thể đang chặn kết nối.',
+    "Found the room but couldn't connect to the host. A firewall or VPN may be blocking peer-to-peer connections.": 'Đã tìm thấy phòng nhưng không thể kết nối chủ phòng. Tường lửa hoặc VPN có thể đang chặn kết nối.',
+    "Couldn't reach the room's host. Opening a backup room...": 'Không thể kết nối chủ phòng. Đang mở phòng dự phòng...',
+    'Someone just opened the room. Joining them...': 'Có người vừa mở phòng. Đang tham gia...',
+    "Couldn't get into the room. Check your connection, then try again or enter a code.": 'Không thể vào phòng. Hãy kiểm tra kết nối rồi thử lại hoặc nhập mã phòng.',
+    'Chat message': 'Tin nhắn', 'The host disabled camera and voice.': 'Chủ phòng đã tắt camera và thoại.',
     'CODE': 'MÃ PHÒNG', 'EMPTY': 'TRỐNG', 'YOU': 'BẠN', 'YOU WIN!': 'BẠN THẮNG!',
     "IT'S A DRAW!": 'HÒA!', 'Join a room first.': 'Hãy vào phòng trước.',
     'Camera/microphone unavailable or permission denied.': 'Không thể dùng camera/micrô hoặc quyền truy cập bị từ chối.',
@@ -33,6 +44,13 @@
     if (translations[text]) return translations[text];
     const start = /^Start game with (\d+) players?$/.exec(text);
     if (start) return `Bắt đầu với ${start[1]} người chơi`;
+    const turn = /^(Your turn!|(.+)'s turn) · turn (\d+) of (\d+)$/.exec(text);
+    if (turn) return `${turn[1] === 'Your turn!' ? 'Lượt của bạn!' : `Lượt của ${turn[2]}`} · lượt ${turn[3]}/${turn[4]}`;
+    if (text === '(YOU) HOST') return '(BẠN) CHỦ PHÒNG';
+    if (text === 'HOST') return 'CHỦ PHÒNG';
+    if (text === '(YOU)') return '(BẠN)';
+    const connection = /^Couldn't (create a room|connect) \((.*)\)\.$/.exec(text);
+    if (connection) return `Không thể ${connection[1] === 'connect' ? 'kết nối' : 'tạo phòng'} (${connection[2]}).`;
     const winner = /^(.*) WINS!$/.exec(text);
     return winner ? `${winner[1]} THẮNG!` : text;
   }

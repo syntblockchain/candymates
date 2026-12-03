@@ -311,3 +311,82 @@ test('turn-based: if the player whose turn it is leaves, the next player goes', 
   room.leave('p2');
   assert.equal(room.turnId, 'p3');
 });
+
+test('only the host can update room options, and late joiners receive them', () => {
+  const { room, last } = startedRoom();
+  assert.equal(room.setOptions('p2', { camera: false, chat: false }), false);
+  assert.equal(room.options.camera, true);
+  assert.equal(room.setOptions('p1', { camera: false, voice: true, chat: false, highlight: false, other: true }), true);
+  assert.deepEqual(last('lobbyUpdate').data.options, { camera: false, voice: true, chat: false, highlight: false });
+  const joined = room.join('late');
+  assert.deepEqual(joined.payload.options, last('lobbyUpdate').data.options);
+  room.announceJoin('late');
+  assert.deepEqual(last('gameStarted', 'late').data.options, joined.payload.options);
+  assert.equal(room.setOptions('p1', { camera: 'true' }), true);
+  assert.equal(room.options.camera, false);
+  room.destroy();
+});
+
+test('chat and highlights require enabled options, membership and valid input', () => {
+  const { room, last, advance } = startedRoom();
+  assert.equal(room.chat('intruder', 'hello'), false);
+  assert.equal(room.chat('p2', ' hello '), true);
+  assert.equal(last('chat').data.text, 'hello');
+  assert.equal(room.chat('p2', 'too soon'), false);
+  advance(500);
+  assert.equal(room.chat('p2', 'x'.repeat(400)), true);
+  assert.equal(last('chat').data.text.length, 300);
+  assert.equal(room.highlight('p2', { x: -1, y: 0 }), false);
+  assert.equal(room.highlight('p2', { x: 0, y: 0 }), true);
+  assert.equal(last('highlight').data.x, 0);
+  assert.equal(room.highlight('p2', { x: 1, y: 0 }), false);
+  room.setOptions('p1', { chat: false, highlight: false });
+  advance(1000);
+  assert.equal(room.chat('p2', 'blocked'), false);
+  assert.equal(room.highlight('p2', { x: 0, y: 0 }), false);
+  room.destroy();
+});
+
+test('handover checkpoint restores board, clock, scores and reconnecting player slots', () => {
+  const old = startedRoom(3);
+  old.room.players.get('p2').score = 230;
+  old.room.players.get('p3').score = 90;
+  old.run(12);
+  const checkpoint = old.room.recoverySnapshot();
+  const p2 = checkpoint.players.find((p) => p.id === 'p2');
+  const p3 = checkpoint.players.find((p) => p.id === 'p3');
+  const next = makeRoom();
+  next.room.join('new-host', p2.name);
+  assert.equal(next.room.restoreRecovery(checkpoint, p2.name), true);
+  assert.deepEqual(next.room.board.snapshot(), checkpoint.board);
+  assert.equal(next.room.board.nextId, checkpoint.nextId);
+  assert.equal(next.room.ticksLeft, checkpoint.ticksLeft);
+  assert.equal(next.room.players.get('new-host').score, 230);
+  assert.equal(next.room.players.get('new-host').number, p2.number);
+  assert.equal(next.room.join('new-p3', p3.name).ok, true);
+  assert.equal(next.room.players.get('new-p3').score, 90);
+  assert.equal(next.room.players.get('new-p3').number, p3.number);
+  assert.ok(next.isRunning());
+  next.room.announceJoin('new-p3');
+  assert.deepEqual(next.last('gameStarted', 'new-p3').data.board.grid, checkpoint.board);
+  old.room.destroy(); next.room.destroy();
+});
+
+test('handover waits briefly for the player whose turn was in progress', () => {
+  const old = makeRoom();
+  old.room.join('p1'); old.room.join('p2'); old.room.join('p3');
+  old.room.start('p1', { mode: 'turns' });
+  old.room.nextTurn(); // p2 is playing
+  const checkpoint = old.room.recoverySnapshot();
+  const p2 = checkpoint.players.find((p) => p.id === 'p2');
+  const p3 = checkpoint.players.find((p) => p.id === 'p3');
+  const next = makeRoom();
+  next.room.join('new-host', p3.name);
+  assert.ok(next.room.restoreRecovery(checkpoint, p3.name));
+  next.run(1);
+  assert.equal(next.room.turnId, null);
+  next.room.join('new-p2', p2.name);
+  assert.equal(next.room.turnId, 'new-p2');
+  assert.equal(next.room.turnTicks, checkpoint.turnTicks);
+  old.room.destroy(); next.room.destroy();
+});
