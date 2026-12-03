@@ -18,6 +18,8 @@
   const $ = (id) => document.getElementById(id);
   const canvas = $('game-canvas');
   const ctx = canvas.getContext('2d');
+  const cameraLayout = window.createCameraLayout(document);
+  const localCameraToken = {};
 
   const state = {
     playerId: null,
@@ -74,24 +76,22 @@
   let mediaCleanup = null;
   let segmentationLibrary = null;
   const calls = new Set();
-  function closeCalls() { for (const call of [...calls]) call.close(); calls.clear(); $('media-videos').replaceChildren(); }
+  function closeCalls() {
+    for (const call of [...calls]) call.close();
+    calls.clear();
+    cameraLayout.clear();
+  }
   function showLocal() {
-    if (!localStream) return;
-    const video = document.createElement('video');
-    video.autoplay = true; video.playsInline = true; video.muted = true;
-    video.srcObject = localStream; video.setAttribute('aria-label', 'Your camera');
-    $('media-videos').append(video);
+    if (localStream && state.playerId) cameraLayout.setStream(state.playerId, localCameraToken, localStream);
   }
   function attachCall(call) {
     calls.add(call);
-    let video;
     call.on('stream', (stream) => {
-      if (!video) { video = document.createElement('video'); video.autoplay = true; video.playsInline = true; $('media-videos').append(video); }
-      video.srcObject = new MediaStream(stream.getTracks().filter((track) => (track.kind === 'video' && state.roomOptions.camera) || (track.kind === 'audio' && state.roomOptions.voice)));
-      video.play().catch(() => { $('media-error').textContent = 'Tap the video to enable playback.'; });
-      video.onclick = () => video.play().catch(() => {});
+      const allowed = new MediaStream(stream.getTracks().filter((track) =>
+        (track.kind === 'video' && state.roomOptions.camera) || (track.kind === 'audio' && state.roomOptions.voice)));
+      cameraLayout.setStream(call.peer, call, allowed);
     });
-    const remove = () => { calls.delete(call); if (video) video.remove(); };
+    const remove = () => { calls.delete(call); cameraLayout.removeStream(call.peer, call); };
     call.on('close', remove); call.on('error', remove);
   }
   function callPlayers() {
@@ -901,6 +901,8 @@
   function applyLobby(payload) {
     state.hostId = payload.hostId;
     state.lobbyPlayers = payload.players;
+    cameraLayout.setPlayers(payload.players, state.playerId);
+    showLocal();
     applyOptions(payload.options);
     $('setup-view').style.display = 'none';
     $('room-view').style.display = 'block';
@@ -953,6 +955,7 @@
     state.playerId = null;
     state.hostId = null;
     state.lobbyPlayers = [];
+    cameraLayout.setPlayers([], null);
     state.highlights = [];
     $('chat-messages').replaceChildren();
     applyOptions();
