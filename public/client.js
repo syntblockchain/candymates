@@ -24,6 +24,9 @@
     hostId: null,
     linkRoom: false, // entered via a link like /candymates/mate: no room code UI
     lobbyPlayers: [],
+    roomOptions: { camera: true, voice: true, chat: true, highlight: true },
+    highlights: [],
+    highlightArmed: false,
     players: [],
     cols: 16,
     rows: 10,
@@ -67,6 +70,9 @@
   // Opt-in peer-to-peer calls use the same PeerJS ICE/TURN configuration as the game.
   let mediaPeer = null;
   let localStream = null;
+  let mediaGeneration = 0;
+  let mediaCleanup = null;
+  let segmentationLibrary = null;
   const calls = new Set();
   function closeCalls() { for (const call of [...calls]) call.close(); calls.clear(); $('media-videos').replaceChildren(); }
   function showLocal() {
@@ -81,7 +87,7 @@
     let video;
     call.on('stream', (stream) => {
       if (!video) { video = document.createElement('video'); video.autoplay = true; video.playsInline = true; $('media-videos').append(video); }
-      video.srcObject = stream;
+      video.srcObject = new MediaStream(stream.getTracks().filter((track) => (track.kind === 'video' && state.roomOptions.camera) || (track.kind === 'audio' && state.roomOptions.voice)));
       video.play().catch(() => { $('media-error').textContent = 'Tap the video to enable playback.'; });
       video.onclick = () => video.play().catch(() => {});
     });
@@ -101,30 +107,140 @@
     mediaPeer = p;
     p.on('call', (call) => {
       // Ignore calls from peers outside the current room.
-      if (!state.lobbyPlayers.some((player) => player.id === call.peer)) { call.close(); return; }
+      if ((!state.roomOptions.camera && !state.roomOptions.voice) || !state.lobbyPlayers.some((player) => player.id === call.peer)) { call.close(); return; }
       attachCall(call);
       call.answer(localStream || undefined);
     });
   });
   socket.on('peerClosed', () => { mediaPeer = null; closeCalls(); showLocal(); });
+  function loadSegmentation() {
+    if (window.SelfieSegmentation) return Promise.resolve();
+    if (!segmentationLibrary) {
+      segmentationLibrary = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://unpkg.com/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js';
+        script.onload = () => window.SelfieSegmentation ? resolve() : reject(new Error('MediaPipe unavailable'));
+        script.onerror = () => reject(new Error('MediaPipe unavailable'));
+        document.head.append(script);
+      }).catch((error) => { segmentationLibrary = null; throw error; });
+    }
+    return segmentationLibrary;
+  }
+  async function segmentStream(source, cancelled) {
+    await loadSegmentation();
+    if (cancelled()) throw new Error('Cancelled');
+    const video = document.createElement('video');
+    video.srcObject = source; video.muted = true; video.playsInline = true;
+    await video.play();
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 640; canvas.height = video.videoHeight || 480;
+    const context = canvas.getContext('2d');
+    const segmenter = new SelfieSegmentation({ locateFile: (file) => `https://unpkg.com/@mediapipe/selfie_segmentation@0.1.1675465747/${file}` });
+    let stopped = false;
+    segmenter.setOptions({ modelSelection: 1 });
+    segmenter.onResults((result) => {
+      if (stopped) return;
+      context.save(); context.clearRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(result.segmentationMask, 0, 0, canvas.width, canvas.height);
+      context.globalCompositeOperation = 'source-in';
+      context.drawImage(result.image, 0, 0, canvas.width, canvas.height);
+      context.globalCompositeOperation = 'destination-over';
+      context.fillStyle = '#f8cce6'; context.fillRect(0, 0, canvas.width, canvas.height);
+      context.restore();
+    });
+    try {
+      await segmenter.send({ image: video });
+      if (cancelled()) throw new Error('Cancelled');
+      const output = canvas.captureStream(15);
+      source.getAudioTracks().forEach((track) => output.addTrack(track));
+      const pump = async () => {
+        if (stopped || cancelled()) return;
+        try { await segmenter.send({ image: video }); } catch (error) { console.warn('Segmentation stopped', error); stopMedia(); $('media-error').textContent = 'Background replacement unavailable. Try again without it.'; return; }
+        if (!stopped && !cancelled()) setTimeout(pump, 66);
+      };
+      pump();
+      return { stream: output, cleanup: () => {
+        stopped = true; video.pause(); video.srcObject = null;
+        output.getTracks().forEach((track) => track.stop());
+        source.getTracks().forEach((track) => track.stop());
+        segmenter.close();
+      } };
+    } catch (error) { video.pause(); video.srcObject = null; segmenter.close(); throw error; }
+  }
   $('media-start').addEventListener('click', async () => {
     if (localStream) return;
     if (!mediaPeer || !state.playerId) { $('media-error').textContent = 'Join a room first.'; return; }
+    if (!state.roomOptions.camera && !state.roomOptions.voice) { $('media-error').textContent = 'The host disabled camera and voice.'; return; }
+    const generation = ++mediaGeneration;
+    const constraints = { video: state.roomOptions.camera, audio: state.roomOptions.voice };
     try {
-      localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      if (!mediaPeer || !state.playerId) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; return; }
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (generation !== mediaGeneration || !mediaPeer || !state.playerId) { stream.getTracks().forEach((t) => t.stop()); return; }
+      if ($('segment-background').checked && constraints.video) {
+        try {
+          const processed = await segmentStream(stream, () => generation !== mediaGeneration);
+          if (generation !== mediaGeneration) { processed.cleanup(); return; }
+          localStream = processed.stream;
+          mediaCleanup = processed.cleanup;
+        } catch (error) {
+          stream.getTracks().forEach((t) => t.stop());
+          if (generation === mediaGeneration) $('media-error').textContent = 'Background replacement unavailable. Try again without it.';
+          return;
+        }
+      } else localStream = stream;
       $('media-error').textContent = '';
       // Reconnect receive-only calls so peers receive the newly enabled stream.
       closeCalls(); showLocal(); callPlayers();
     } catch (err) { $('media-error').textContent = 'Camera/microphone unavailable or permission denied.'; }
   });
   function stopMedia() {
+    mediaGeneration++;
     closeCalls();
-    if (localStream) localStream.getTracks().forEach((t) => t.stop());
+    if (mediaCleanup) mediaCleanup();
+    else if (localStream) localStream.getTracks().forEach((t) => t.stop());
+    mediaCleanup = null;
     localStream = null;
   }
   $('media-stop').addEventListener('click', stopMedia);
   window.addEventListener('pagehide', stopMedia);
+
+  function applyOptions(options) {
+    const next = { camera: true, voice: true, chat: true, highlight: true, ...options };
+    if (next.camera !== state.roomOptions.camera || next.voice !== state.roomOptions.voice) stopMedia();
+    state.roomOptions = next;
+    $('room-options').hidden = !state.playerId || state.hostId !== state.playerId;
+    document.querySelectorAll('[data-option]').forEach((input) => { input.checked = next[input.dataset.option]; });
+    $('chat-panel').hidden = !state.playerId || !next.chat;
+    $('highlight-btn').hidden = !state.playerId || !next.highlight || !state.playing;
+    if (!next.highlight) { state.highlights = []; state.highlightArmed = false; $('highlight-btn').setAttribute('aria-pressed', 'false'); }
+  }
+  document.querySelectorAll('[data-option]').forEach((input) => input.addEventListener('change', () => {
+    if (state.playerId === state.hostId) socket.emit('setOptions', { [input.dataset.option]: input.checked });
+  }));
+  $('chat-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!state.roomOptions.chat || !state.playerId) return;
+    const input = $('chat-input');
+    if (input.value.trim()) socket.emit('chat', input.value);
+    input.value = '';
+  });
+  socket.on('chat', (message) => {
+    if (!state.roomOptions.chat) return;
+    const line = document.createElement('p');
+    line.textContent = `${message.name}: ${message.text}`;
+    $('chat-messages').append(line);
+    while ($('chat-messages').children.length > 100) $('chat-messages').firstChild.remove();
+    $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
+  });
+  $('highlight-btn').addEventListener('click', () => {
+    state.highlightArmed = !state.highlightArmed;
+    $('highlight-btn').setAttribute('aria-pressed', String(state.highlightArmed));
+  });
+  socket.on('highlight', (mark) => {
+    if (!state.roomOptions.highlight || !state.playing) return;
+    state.highlights.push({ ...mark, until: performance.now() + 3000 });
+    if (state.highlights.length > 20) state.highlights.shift();
+  });
 
   // ---------- Sound (all synthesized with Web Audio) ----------
 
@@ -785,6 +901,7 @@
   function applyLobby(payload) {
     state.hostId = payload.hostId;
     state.lobbyPlayers = payload.players;
+    applyOptions(payload.options);
     $('setup-view').style.display = 'none';
     $('room-view').style.display = 'block';
     $('room-code-txt').textContent = payload.roomCode;
@@ -805,6 +922,9 @@
 
   function showLobby() {
     state.playing = false;
+    state.highlightArmed = false;
+    $('highlight-btn').hidden = true;
+    $('highlight-btn').setAttribute('aria-pressed', 'false');
     document.body.classList.remove('turn-mode');
     musicOn = false;
     music.stop();
@@ -833,6 +953,9 @@
     state.playerId = null;
     state.hostId = null;
     state.lobbyPlayers = [];
+    state.highlights = [];
+    $('chat-messages').replaceChildren();
+    applyOptions();
     renderSlots();
     $('room-view').style.display = 'none';
     $('setup-view').style.display = 'block';
@@ -1069,6 +1192,7 @@
     setBoard(payload.board.grid);
     sizeCanvas();
     state.playing = true;
+    applyOptions(state.roomOptions);
 
     $('lobby-card').style.display = 'none';
     $('game-over').style.display = 'none';
@@ -1453,6 +1577,12 @@
     if (!state.playing) return;
     const cell = cellFromEvent(e);
     if (!cell) return;
+    if (state.highlightArmed && state.roomOptions.highlight) {
+      socket.emit('highlight', { x: cell.x, y: cell.y });
+      state.highlightArmed = false;
+      $('highlight-btn').setAttribute('aria-pressed', 'false');
+      return;
+    }
     canvas.setPointerCapture(e.pointerId);
     const sel = state.selected;
     if (sel && Math.abs(sel.x - cell.x) + Math.abs(sel.y - cell.y) === 1) {
@@ -1847,8 +1977,8 @@
     const w = state.cols * CELL;
     const h = state.rows * CELL;
     let text = null;
-    if (state.readyTicks > 0) text = `Ready? ${Math.ceil(state.readyTicks / TICK_RATE)}`;
-    else if (now < state.goUntil) text = 'Go!';
+    if (state.readyTicks > 0) text = `${document.documentElement.lang === 'vi' ? 'Sẵn sàng?' : 'Ready?'} ${Math.ceil(state.readyTicks / TICK_RATE)}`;
+    else if (now < state.goUntil) text = document.documentElement.lang === 'vi' ? 'Bắt đầu!' : 'Go!';
     if (!text) return;
     ctx.fillStyle = 'rgba(255, 214, 236, 0.6)';
     roundRect(ctx, 0, 0, w, h, 16);
@@ -1879,6 +2009,12 @@
     drawCursors(now);
     drawCandies(now);
     drawEffects(now);
+    state.highlights = state.highlights.filter((mark) => mark.until > now);
+    state.highlights.forEach((mark) => {
+      ctx.save(); ctx.strokeStyle = mark.color; ctx.lineWidth = 6; ctx.shadowColor = mark.color; ctx.shadowBlur = 12;
+      cellBox(mark.x, mark.y, 4, 16); ctx.stroke(); ctx.restore();
+      nameTag(mark.name, mark.color, mark.x * CELL, mark.y * CELL);
+    });
     (state.pointerDraws || []).forEach(([p, pos]) => {
       drawPointer(pos.x, pos.y, p.color);
       nameTag(p.name, p.color, pos.x + 14, pos.y + 20);
@@ -1887,7 +2023,7 @@
       const me = playerById(state.playerId);
       const color = me ? me.color : '#d6176f';
       drawPointer(state.myPointer.x, state.myPointer.y, color);
-      nameTag('YOU', color, state.myPointer.x + 14, state.myPointer.y + 20);
+      nameTag(document.documentElement.lang === 'vi' ? 'BẠN' : 'YOU', color, state.myPointer.x + 14, state.myPointer.y + 20);
     }
     drawReady(now);
   }

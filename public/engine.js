@@ -57,6 +57,14 @@
       this.random = hooks.random || Math.random;
       this.readyTicksAtStart = (hooks.readySeconds ?? READY_SECONDS) * TICK_RATE;
       this.hostId = null;
+      this.options = { camera: true, voice: true, chat: true, highlight: true };
+      this.lastChat = new Map();
+      this.lastHighlight = new Map();
+      this.recoveryReservations = [];
+      this.recoveryUntil = 0;
+      this.recoveryPauseUntil = 0;
+      this.pendingTurnName = null;
+      this.pendingTurnId = null;
       this.players = new Map();
       this.started = false;
       this.loop = null;
@@ -80,14 +88,18 @@
     // preferredName keeps a player's name when they move to a new host after a handover.
     join(id, preferredName) {
       if (this.players.has(id)) return { ok: false, error: 'Already in this room.' };
-      if (this.players.size >= MAX_PLAYERS) return { ok: false, error: 'Room is full (max 4 players)!' };
-      const taken = new Set([...this.players.values()].map((p) => p.number));
-      let number = 1;
+      if (Date.now() > this.recoveryUntil) this.recoveryReservations = [];
+      const saved = this.recoveryReservations.find((p) => p.name === preferredName);
+      if (this.players.size + this.recoveryReservations.length >= MAX_PLAYERS && !saved) return { ok: false, error: 'Room is full (max 4 players)!' };
+      if (saved) this.recoveryReservations = this.recoveryReservations.filter((p) => p !== saved);
+      const taken = new Set([...this.players.values(), ...this.recoveryReservations].map((p) => p.number));
+      let number = saved ? saved.number : 1;
       while (taken.has(number)) number++;
-      const usedNames = new Set([...this.players.values()].map((p) => p.name));
+      const usedNames = new Set([...this.players.values(), ...this.recoveryReservations].map((p) => p.name));
       const names = PLAYER_NAMES.filter((n) => !usedNames.has(n));
-      const name = names.includes(preferredName) ? preferredName : names[randInt(names.length)];
-      this.players.set(id, { id, number, name, color: PLAYER_COLORS[number - 1], score: 0, cursor: null, turnsTaken: 0 });
+      const name = saved ? saved.name : (names.includes(preferredName) ? preferredName : names[randInt(names.length)]);
+      this.players.set(id, { id, number, name, color: PLAYER_COLORS[number - 1], score: saved ? saved.score : 0, cursor: null, turnsTaken: saved ? saved.turnsTaken : 0 });
+      if (saved && name === this.pendingTurnName) { this.turnId = id; this.pendingTurnName = null; this.pendingTurnId = null; }
       if (!this.hostId) this.hostId = id;
       return { ok: true, payload: { playerId: id, ...this.lobbyPayload() } };
     }
@@ -110,6 +122,84 @@
       }
       if (this.hostId === id) this.hostId = this.players.keys().next().value;
       this.broadcastLobby();
+    }
+
+    // A checkpoint is sent to current players for best-effort host handover.
+    recoverySnapshot() {
+      if (!this.started || !this.board) return null;
+      return {
+        board: this.board.snapshot(), nextId: this.board.nextId,
+        players: [...this.players.values(), ...this.recoveryReservations].map((p) => ({
+          id: p.id, name: p.name, number: p.number, score: p.score, turnsTaken: p.turnsTaken,
+        })),
+        hostId: this.hostId, ticksLeft: this.ticksLeft, readyTicks: this.readyTicks,
+        playTicks: this.playTicks, round: this.round, moveId: this.moveId,
+        mode: this.mode, turnId: this.turnId || this.pendingTurnId, turnTicks: this.turnTicks,
+        options: { ...this.options },
+      };
+    }
+
+    restoreRecovery(snapshot, preferredName) {
+      if (!snapshot || !Array.isArray(snapshot.board) || snapshot.board.length !== 10 ||
+          snapshot.board.some((row) => !Array.isArray(row) || row.length !== 16) ||
+          !Array.isArray(snapshot.players) || !MODES.includes(snapshot.mode)) return false;
+      const self = this.players.get(this.hostId);
+      const prior = snapshot.players.find((p) => p.name === preferredName && p.id !== snapshot.hostId);
+      if (!self || !prior) return false;
+      const board = new Board({ random: this.random });
+      board.grid = snapshot.board.map((row) => row.map((cell) => cell && { ...cell }));
+      board.nextId = snapshot.nextId;
+      this.board = board;
+      this.options = { ...this.options, ...snapshot.options };
+      Object.assign(self, { name: prior.name, number: prior.number, color: PLAYER_COLORS[prior.number - 1], score: prior.score, turnsTaken: prior.turnsTaken });
+      this.recoveryReservations = snapshot.players.filter((p) => p.id !== snapshot.hostId && p.name !== preferredName).map((p) => ({ ...p }));
+      this.recoveryUntil = Date.now() + 30000;
+      this.recoveryPauseUntil = Date.now() + 8000;
+      this.ticksLeft = snapshot.ticksLeft; this.readyTicks = snapshot.readyTicks;
+      this.playTicks = snapshot.playTicks; this.round = snapshot.round; this.moveId = snapshot.moveId;
+      this.mode = snapshot.mode; this.turnTicks = snapshot.turnTicks;
+      this.started = true;
+      // A disconnected player's turn cannot block the game; the new host takes the next turn.
+      if (this.mode === 'turns') {
+        if (snapshot.turnId === prior.id) this.turnId = self.id;
+        else {
+          const waiting = this.recoveryReservations.find((p) => p.id === snapshot.turnId);
+          if (waiting) { this.turnId = null; this.pendingTurnName = waiting.name; this.pendingTurnId = waiting.id; }
+          else this.nextTurn(null, false, 0);
+        }
+      }
+      this.stopLoop();
+      this.loop = this.setInterval(() => this.gameTick(), 1000 / TICK_RATE);
+      return true;
+    }
+
+    // Only the room host may change options; ignore unknown fields and non-booleans.
+    setOptions(id, options) {
+      if (id !== this.hostId || !options || typeof options !== 'object') return false;
+      for (const key of Object.keys(this.options)) {
+        if (typeof options[key] === 'boolean') this.options[key] = options[key];
+      }
+      this.broadcastLobby();
+      return true;
+    }
+
+    chat(id, text) {
+      const player = this.players.get(id);
+      if (!player || !this.options.chat || typeof text !== 'string') return false;
+      text = text.trim().slice(0, 300);
+      if (!text || (this.lastChat.has(id) && this.now() - this.lastChat.get(id) < 500)) return false;
+      this.lastChat.set(id, this.now());
+      this.broadcast('chat', { id, name: player.name, color: player.color, text });
+      return true;
+    }
+
+    highlight(id, cell) {
+      const player = this.players.get(id);
+      if (!player || !this.options.highlight || !this.started || !validCell(cell, this.board)) return false;
+      if (this.lastHighlight.has(id) && this.now() - this.lastHighlight.get(id) < 500) return false;
+      this.lastHighlight.set(id, this.now());
+      this.broadcast('highlight', { id, x: cell.x, y: cell.y, color: player.color, name: player.name });
+      return true;
     }
 
     // Any player in the room can start (or restart) the game.
@@ -237,7 +327,7 @@
     }
 
     lobbyPayload() {
-      return { roomCode: this.code, hostId: this.hostId, started: this.started, players: this.serializePlayers() };
+      return { roomCode: this.code, hostId: this.hostId, started: this.started, options: { ...this.options }, players: this.serializePlayers() };
     }
 
     gamePayload() {
@@ -267,6 +357,11 @@
     }
 
     gameTick() {
+      if (this.recoveryReservations.length && Date.now() < this.recoveryPauseUntil) return;
+      if (this.mode === 'turns' && !this.turnId && this.pendingTurnName) {
+        this.pendingTurnName = null; this.pendingTurnId = null;
+        this.nextTurn(null, false, 0);
+      }
       if (this.readyTicks > 0) {
         this.readyTicks--;
       } else {

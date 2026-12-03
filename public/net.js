@@ -89,6 +89,8 @@
     let ticker = null;
     let hostConn = null;
     let localId = null;
+    let recovery = null;
+    let lastCheckpointAt = 0;
     let lastLobby = null; // client only: latest lobby, used to decide who takes over hosting
     // Each create/join/enter bumps this; an older attempt that's still running (its timer, retries,
     // backup rooms) stops as soon as it sees it's been replaced, and its answer is never delivered.
@@ -109,6 +111,7 @@
       hostConn = null;
       localId = null;
       lastLobby = null;
+      recovery = null;
       conns.clear();
       if (old.room) old.room.destroy();
       if (old.ticker) old.ticker.stop();
@@ -133,6 +136,12 @@
     function hostBroadcast(ev, data) {
       deliverLocal(ev, data);
       conns.forEach((conn) => { if (conn.open) conn.send({ ev, data }); });
+      const now = Date.now();
+      if (room && room.started && (ev === 'swap' || ev === 'gameStarted' || ev === 'lobbyUpdate' || (ev === 'state' && now - lastCheckpointAt >= 1000))) {
+        lastCheckpointAt = now;
+        const snapshot = room.recoverySnapshot();
+        conns.forEach((conn) => { if (conn.open) conn.send({ ev: 'recoverySnapshot', data: snapshot }); });
+      }
     }
 
     function acceptConnection(conn) {
@@ -154,6 +163,9 @@
         const args = Array.isArray(msg.args) ? msg.args : [];
         if (msg.ev === 'startGame') room.start(id, args[0]);
         else if (msg.ev === 'input') room.input(id, args[0]);
+        else if (msg.ev === 'setOptions') room.setOptions(id, args[0]);
+        else if (msg.ev === 'chat') room.chat(id, args[0]);
+        else if (msg.ev === 'highlight') room.highlight(id, args[0]);
         else if (msg.ev === 'leaveRoom') conn.close();
       });
       conn.on('close', () => {
@@ -164,7 +176,7 @@
       conn.on('error', (err) => console.warn('Player connection error', err));
     }
 
-    function createRoom(ack, attempt = 0, fixedCode = null, preferredName) {
+    function createRoom(ack, attempt = 0, fixedCode = null, preferredName, restoredOptions, checkpoint) {
       teardown();
       const code = fixedCode || generateRoomCode();
       dispatch('status', fixedCode ? 'Opening the room...' : 'Connecting to the matchmaking server...');
@@ -190,7 +202,9 @@
           clearInterval: ticker.clearInterval,
         });
         const res = room.join(localId, preferredName);
-        ack({ ok: true, ...res.payload });
+        if (restoredOptions) room.setOptions(localId, restoredOptions);
+        if (checkpoint) room.restoreRecovery(checkpoint, preferredName);
+        ack({ ok: true, playerId: localId, ...room.lobbyPayload() });
         room.announceJoin(localId);
       });
       p.on('connection', acceptConnection);
@@ -260,6 +274,8 @@
             return finish(msg.res || { ok: false, error: 'Unexpected reply from host.' });
           }
           if (!msg.ev || mode !== 'client') return;
+          if (msg.ev === 'recoverySnapshot') { recovery = msg.data; return; }
+          if (msg.ev === 'gameOver') recovery = null;
           if (msg.ev === 'lobbyUpdate' || msg.ev === 'gameStarted') lastLobby = msg.data;
           dispatch(msg.ev, msg.data);
         });
@@ -292,7 +308,7 @@
 
     // Join the room if someone is hosting it, otherwise become its host. If the room's host can't be
     // reached, move on to the next backup slot rather than giving up.
-    function enterRoom(code, ack, preferredName, deadline = Date.now() + ENTER_ROOM_DEADLINE_MS, slot = 1, mine = attempt) {
+    function enterRoom(code, ack, preferredName, deadline = Date.now() + ENTER_ROOM_DEADLINE_MS, slot = 1, mine = attempt, restoredOptions, checkpoint) {
       const stale = () => mine !== attempt;
       if (stale()) return;
       const peerCode = slotCode(code, slot);
@@ -300,7 +316,7 @@
         if (stale()) return;
         if (slot >= MAX_ROOM_SLOTS) return ack({ ok: false, error: HOST_UNREACHABLE });
         dispatch('status', "Couldn't reach the room's host. Opening a backup room...");
-        enterRoom(code, ack, preferredName, Date.now() + ENTER_ROOM_DEADLINE_MS, slot + 1, mine);
+        enterRoom(code, ack, preferredName, Date.now() + ENTER_ROOM_DEADLINE_MS, slot + 1, mine, restoredOptions, checkpoint);
       };
       joinRoom(peerCode, (res) => {
         if (stale()) return;
@@ -314,8 +330,8 @@
           if (Date.now() > deadline) return nextSlot();
           // Someone else claimed the room at the same moment; join them instead.
           dispatch('status', 'Someone just opened the room. Joining them...');
-          setTimeout(() => enterRoom(code, ack, preferredName, deadline, slot, mine), 800 + Math.random() * 700);
-        }, 0, peerCode, preferredName);
+          setTimeout(() => enterRoom(code, ack, preferredName, deadline, slot, mine, restoredOptions, checkpoint), 800 + Math.random() * 700);
+        }, 0, peerCode, preferredName, restoredOptions, checkpoint);
       }, preferredName);
     }
 
@@ -323,6 +339,7 @@
     function handOver(code) {
       const me = localId;
       const lobby = lastLobby;
+      const checkpoint = recovery;
       teardown();
       const others = ((lobby && lobby.players) || [])
         .filter((p) => p.id !== lobby.hostId)
@@ -336,7 +353,7 @@
         enterRoom(base, (res) => {
           if (res.ok) dispatch('rejoined', res);
           else dispatch('disconnect', res.error || 'The room has closed.');
-        }, myName, undefined, slot, mine);
+        }, myName, undefined, slot, mine, lobby && lobby.options, checkpoint);
       }, rank * HANDOVER_STAGGER_MS + Math.random() * 300);
     }
 
@@ -381,6 +398,9 @@
       if (mode === 'host' && room) {
         if (ev === 'startGame') room.start(localId, args[0]);
         else if (ev === 'input') room.input(localId, args[0]);
+        else if (ev === 'setOptions') room.setOptions(localId, args[0]);
+        else if (ev === 'chat') room.chat(localId, args[0]);
+        else if (ev === 'highlight') room.highlight(localId, args[0]);
       } else if (mode === 'client' && hostConn && hostConn.open) {
         hostConn.send({ ev, args });
       }
