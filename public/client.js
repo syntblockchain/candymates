@@ -48,6 +48,84 @@
     goUntil: 0,
   };
 
+  // The share panel stays visible in the lobby, during play and after the game.
+  function updateQr(url) {
+    const link = $('qr-link');
+    link.href = url;
+    link.textContent = url;
+    try {
+      const qr = qrcode(0, 'M');
+      qr.addData(url);
+      qr.make();
+      $('qr').innerHTML = qr.createImgTag(4, 8, 'QR code');
+    } catch (error) {
+      $('qr').textContent = 'QR code unavailable';
+    }
+  }
+  updateQr(location.origin + location.pathname.replace(/[^/]*$/, ''));
+
+  // Opt-in peer-to-peer calls use the same PeerJS ICE/TURN configuration as the game.
+  let mediaPeer = null;
+  let localStream = null;
+  const calls = new Set();
+  function closeCalls() { for (const call of [...calls]) call.close(); calls.clear(); $('media-videos').replaceChildren(); }
+  function showLocal() {
+    if (!localStream) return;
+    const video = document.createElement('video');
+    video.autoplay = true; video.playsInline = true; video.muted = true;
+    video.srcObject = localStream; video.setAttribute('aria-label', 'Your camera');
+    $('media-videos').append(video);
+  }
+  function attachCall(call) {
+    calls.add(call);
+    let video;
+    call.on('stream', (stream) => {
+      if (!video) { video = document.createElement('video'); video.autoplay = true; video.playsInline = true; $('media-videos').append(video); }
+      video.srcObject = stream;
+      video.play().catch(() => { $('media-error').textContent = 'Tap the video to enable playback.'; });
+      video.onclick = () => video.play().catch(() => {});
+    });
+    const remove = () => { calls.delete(call); if (video) video.remove(); };
+    call.on('close', remove); call.on('error', remove);
+  }
+  function callPlayers() {
+    if (!mediaPeer || !localStream) return;
+    state.lobbyPlayers.forEach((p) => {
+      if (p.id !== state.playerId && ![...calls].some((c) => c.peer === p.id)) {
+        const call = mediaPeer.call(p.id, localStream);
+        if (call) attachCall(call);
+      }
+    });
+  }
+  socket.on('peerReady', (p) => {
+    mediaPeer = p;
+    p.on('call', (call) => {
+      // Ignore calls from peers outside the current room.
+      if (!state.lobbyPlayers.some((player) => player.id === call.peer)) { call.close(); return; }
+      attachCall(call);
+      call.answer(localStream || undefined);
+    });
+  });
+  socket.on('peerClosed', () => { mediaPeer = null; closeCalls(); showLocal(); });
+  $('media-start').addEventListener('click', async () => {
+    if (localStream) return;
+    if (!mediaPeer || !state.playerId) { $('media-error').textContent = 'Join a room first.'; return; }
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      if (!mediaPeer || !state.playerId) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; return; }
+      $('media-error').textContent = '';
+      // Reconnect receive-only calls so peers receive the newly enabled stream.
+      closeCalls(); showLocal(); callPlayers();
+    } catch (err) { $('media-error').textContent = 'Camera/microphone unavailable or permission denied.'; }
+  });
+  function stopMedia() {
+    closeCalls();
+    if (localStream) localStream.getTracks().forEach((t) => t.stop());
+    localStream = null;
+  }
+  $('media-stop').addEventListener('click', stopMedia);
+  window.addEventListener('pagehide', stopMedia);
+
   // ---------- Sound (all synthesized with Web Audio) ----------
 
   let audioCtx = null;
@@ -719,6 +797,9 @@
     $('start-btn').style.display = 'block';
     $('room-code-txt').classList.toggle('long', payload.roomCode.length > 6);
     $('share-link').value = shareLink(payload.roomCode);
+    updateQr($('share-link').value);
+    // Give every peer time to receive the membership update before media calls arrive.
+    setTimeout(callPlayers, 1000);
     history.replaceState(null, '', `${basePath()}?room=${encodeURIComponent(payload.roomCode.toLowerCase())}`);
   }
 
@@ -744,6 +825,8 @@
   }
 
   function resetToSetup() {
+    stopMedia();
+    updateQr(location.origin + basePath());
     history.replaceState(null, '', basePath());
     state.linkRoom = false;
     $('lobby-card').classList.remove('link-room');
