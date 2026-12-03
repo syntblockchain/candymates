@@ -101,6 +101,7 @@
 
     function teardown() {
       const old = { peer, room, ticker, hostConn, conns: [...conns.values()] };
+      if (old.peer) dispatch('peerClosed', old.peer);
       mode = null;
       peer = null;
       room = null;
@@ -180,6 +181,7 @@
         clearTimeout(timer);
         mode = 'host';
         localId = id;
+        dispatch('peerReady', p);
         ticker = createTicker();
         room = new GameRoom(splitSlot(code)[0], {
           broadcast: hostBroadcast,
@@ -253,6 +255,7 @@
               mode = 'client';
               localId = p.id;
               lastLobby = msg.res;
+              dispatch('peerReady', p);
             }
             return finish(msg.res || { ok: false, error: 'Unexpected reply from host.' });
           }

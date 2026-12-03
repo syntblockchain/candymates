@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Candymates</title>
+  <title>Game9KCandyMates</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Cpath d=%22M2 10l6 6-6 6zM30 10l-6 6 6 6z%22 fill=%22%23ff4fa3%22/%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%229%22 fill=%22%23ff4fa3%22/%3E%3Cpath d=%22M10 12l12 8M10 18l9 6M13 8l9 6%22 stroke=%22%23fff%22 stroke-width=%222%22/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -51,7 +51,7 @@
     }
     header { text-align: center; margin-bottom: 20px; }
     #logo {
-      font-size: 50px; line-height: 1.1; letter-spacing: 1px; font-weight: 500; text-transform: lowercase;
+      font-size: 50px; line-height: 1.1; letter-spacing: 1px; font-weight: 500; overflow-wrap: anywhere;
       /* Glossy candy letters: white outline, a pink drop shadow and a shine. */
       text-shadow: 0 2px 0 #fff, 0 -2px 0 #fff, 2px 0 0 #fff, -2px 0 0 #fff, 0 6px 0 #e0237e, 0 10px 18px rgba(224, 35, 126, 0.45);
     }
@@ -297,19 +297,34 @@
       width: calc(100vw / 0.9); max-width: none; box-sizing: border-box; padding: 0 24px;
       align-self: center; text-align: center;
     }
+    #tools { width: 100%; max-width: 560px; margin: 0 auto 12px; text-align: center; }
+    #tools details { background: #fff9; border-radius: 16px; padding: 8px; margin-top: 6px; }
+    #qr img { margin: 8px auto; max-width: 180px; height: auto; image-rendering: pixelated; }
+    #media-videos { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+    #media-videos video { width: 140px; max-width: 42vw; border-radius: 12px; background: #222; }
+    #media-error { color: #9d174d; }
   </style>
 </head>
 <body>
   <header>
-    <!-- Drop your logo at assets/image/candymates-logo.png; the text title shows until it exists. -->
-    <h1>
-      <img id="logo-img" src="assets/image/candymates-logo.png" alt="Candymates" hidden
-        onload="this.hidden = false; document.getElementById('logo').hidden = true;">
-      <span id="logo" aria-label="Candymates"><span>C</span><span>A</span><span>N</span><span>D</span><span>Y</span><span>M</span><span>A</span><span>T</span><span>E</span><span>S</span></span>
-    </h1>
+    <h1 id="logo" aria-label="Game9KCandyMates">Game9KCandyMates</h1>
     <p class="subtitle">Online multiplayer for up to 4 mates</p>
   </header>
 
+  <section id="tools" aria-label="Language and sharing">
+    <label for="language">Language / Ngôn ngữ:</label>
+    <select id="language"><option value="vi">Tiếng Việt</option><option value="en">English</option></select>
+    <details open><summary data-en="Share / QR code" data-vi="Chia sẻ / Mã QR">Share / QR code</summary>
+      <div id="qr"></div><a id="qr-link" href=""></a>
+      <p data-en="Scan to open this room on a phone. Before creating a room, this opens the home page." data-vi="Quét để mở phòng trên điện thoại. Trước khi tạo phòng, mã mở trang chủ.">Scan to open this room on a phone. Before creating a room, this opens the home page.</p>
+    </details>
+    <details><summary data-en="Camera and microphone" data-vi="Camera và micrô">Camera and microphone</summary>
+      <button type="button" id="media-start" data-en="Enable camera and microphone" data-vi="Bật camera và micrô">Enable camera and microphone</button>
+      <button type="button" id="media-stop" data-en="Turn off" data-vi="Tắt">Turn off</button>
+      <p data-en="Optional: only shared after you enable it. Other players can hear you." data-vi="Tùy chọn: chỉ chia sẻ khi bạn bật. Người chơi khác có thể nghe bạn.">Optional: only shared after you enable it. Other players can hear you.</p>
+      <p id="media-error" role="alert"></p><div id="media-videos"></div>
+    </details>
+  </section>
   <div id="lobby-card" class="card">
     <div class="slots" id="slots"></div>
 
@@ -384,10 +399,12 @@
   </div>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="vendor/qrcode.js?v=__BUILD__"></script>
   <script src="config.js?v=__BUILD__"></script>
   <script src="board.js?v=__BUILD__"></script>
   <script src="engine.js?v=__BUILD__"></script>
   <script src="net.js?v=__BUILD__"></script>
+  <script src="i18n.js?v=__BUILD__"></script>
   <script src="client.js?v=__BUILD__"></script>
 </body>
 </html>
